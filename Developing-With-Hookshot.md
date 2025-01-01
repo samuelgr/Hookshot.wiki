@@ -185,9 +185,12 @@ namespace Hookshot {
     public:
         static ReturnType Hook(ArgumentTypes...);
         static ReturnType Original(ArgumentTypes...);
+        static bool IsHookSet(void);
         static EResult SetHook(IHookshot* const hookshot);
         static EResult DisableHook(IHookshot* const hookshot);
         static EResult EnableHook(IHookshot* const hookshot);
+        static const wchar_t* GetFunctionName(void);
+        static StaticHookProxy GetProxy(void);
     };
 }
 ```
@@ -200,13 +203,17 @@ int StaticHook_MessageBoxW::Hook(HWND hWnd, LPCWSTR lpText, LPCWSTR lpCaption, U
 }
 ```
 
-The function body should be placed in a source file that has access to the `HOOKSHOT_STATIC_HOOK` type definition. Multiple implementations will result in a linker error. Function signature is taken from Microsoft's documentation on the `MessageBoxW` function. Note that it is not necessary to specify the calling convention here. The compiler will use the `MessageBoxW` StaticHook template specialization and automatically determine the correct convention for this function. Furthermore, the `Hook` method is typed, so an incorrect return value or parameter type will result in a compiler error.
+The function body should be placed in a source file that has access to the `HOOKSHOT_STATIC_HOOK` type definition. Multiple implementations will result in a linker error. The correct function signature is known to the compiler and matches Microsoft's documentation on the `MessageBoxW` function; getting it wrong when implementing the `Hook` function will result in a compiler error. Note that it is not necessary to specify the calling convention here. The compiler will use the `MessageBoxW` StaticHook template specialization and automatically determine the correct convention for this function. Furthermore, the `Hook` method is typed, so an incorrect return value or parameter type will result in a compiler error.
 
 `Original` invokes the function pointer returned from Hookshot via [`GetOriginalFunction`](#getoriginalfunction). In other words, this is how the original function is made available to the developer. It can be invoked both within and outside of the hook function. The method declaration is typed, meaning that the return value, number of parameters, and types of parameters are all enforced by the compiler.
 
-`SetHook` must be called at runtime once the `IHookshot` interface pointer is available. Internally it invokes the [`CreateHook`](#createhook) method. Failing to call `SetHook` means the hook will not be functional.
+`SetHook` must be called at runtime once the `IHookshot` interface pointer is available. Internally it invokes the [`CreateHook`](#createhook) method. Failing to call `SetHook` means the hook will not be functional. `IsHookSet` queries for whether or not the hook has been set successfully.
 
 `DisableHook` and `EnableHook`, as their names suggest, respectively disable and re-enable the function call hook by invoking [`DisableHookFunction`](#disablehookfunction) and [`ReplaceHookFunction`](#replacehookfunction) with appropriate parameters.
+
+`GetFunctionName` retrieves the name of the function that was originally passed to the `HOOKSHOT_STATIC_HOOK` macro.
+
+`GetProxy` retrieves a light-weight proxy object that provides non-static methods mirroring all of the above functions. All proxy objects are the same non-templated type, meaning that proxy objects from multiple static hooks can be placed safely into the same container. An example use case is placing multiple proxy objects into a container and then iterating over the contents of the container to perform a bulk operation (`SetHook`, for example) on all of them.
 
 
 #### DynamicHook
@@ -252,9 +259,12 @@ namespace Hookshot {
     public:
         static ReturnType Hook(ArgumentTypes...);
         static ReturnType Original(ArgumentTypes...);
+        static bool IsHookSet(void);
         static EResult SetHook(IHookshot* const hookshot, void* const originalFunc);
         static EResult DisableHook(IHookshot* const hookshot);
         static EResult EnableHook(IHookshot* const hookshot);
+        static const wchar_t* GetFunctionName(void);
+        static DynamicHookProxy GetProxy(void);
     };
 }
 ```
@@ -268,6 +278,8 @@ int DynamicHook_MessageBoxW::Hook(HWND hWnd, LPCWSTR lpText, LPCWSTR lpCaption, 
 ```
 
 Note that, in the case of macro options 2 and 3, the name supplied as the first macro parameter (shown as `MessageBoxW` in the example) can be anything. The name of the generated type would be modified accordingly. For example, if `MyNiceMessageBox` were supplied as the first macro parameter instead of `MessageBoxW`, then the resulting type would be `DynamicHook_MyNiceMessageBox`.
+
+Other methods that are part of the dynamic hook template behave the same way as they do in the case of static hooks. Note that proxy objects for dynamic hooks are different types than the proxy objects for static hooks and are therefore not directly compatible with one another.
 
 
 ## Writing a Hook Module
@@ -314,7 +326,7 @@ It is strongly recommended that all hooks be created during `HookshotMain` and n
 
 Hookshot is designed with debuggability in mind. To debug a hook module using a debugger:
 
-1. Set up Hookshot to load the hook module to be debugged by following the [instructions on how to use Hookshot](USERS.md). This means creating an appropriate directory structure, authorizing Hookshot to act on the target application, optionally providing a configuration file, and generating the correct command line for running HookshotExe.
+1. Set up Hookshot to load the hook module to be debugged by following the instructions on how to use Hookshot. This means creating an appropriate directory structure, authorizing Hookshot to act on the target application, optionally providing a configuration file, and generating the correct command line for running HookshotExe.
 
 1. Start HookshotExe through a debugger using the generated command line. HookshotExe spawns a new process and exits, so the initial debugging session will be very short.
    - HookshotExe specifically checks if it is being debugged. If so, when it spawns the new process and injects HookshotDll, it informs HookshotDll of this fact.
@@ -332,7 +344,7 @@ When running through a debugger, Hookshot outputs all internal messages, irrespe
 
 ### Examples of Hook Modules
 
-Included with Hookshot are some complete code and build system examples of simple hook modules. They all demonstrate how to hook the `MessageBoxW` Windows API function to modify graphical message boxes in various ways. A test program is also supplied, which just invokes `MessageBoxW` and then exits. To run the examples from Visual Studio, follow the [instructions on how to build Hookshot from source](BUILD.md). Otherwise they can be built and subsequently run manually by following the [instructions on how to use Hookshot](USERS.md).
+Included with Hookshot are some complete code and build system examples of simple hook modules. They all demonstrate how to hook the `MessageBoxW` Windows API function to modify graphical message boxes in various ways. A test program is also supplied, which just invokes `MessageBoxW` and then exits. To run the examples from Visual Studio, follow the instructions on how to build Hookshot from source. Otherwise they can be built and subsequently run manually by following the instructions on how to get started with Hookshot.
 
 All examples are contained within the `Examples\HookModuleExamples.sln` Visual Studio solution file, and each is encapsulated within its own Visual C++ project file. The examples are as follows.
 
