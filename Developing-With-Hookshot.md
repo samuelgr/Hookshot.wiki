@@ -14,26 +14,69 @@ This document describes how to write code that has access to, and uses, the Hook
 
 ## Hookshot API
 
-Function call hooks can be set and manipulated in one of two ways. First, Hookshot makes available its raw low-level API, which is just a set of interface methods that can be invoked. Second, Hookshot offers higher-level wrappers around its low-level API, which are intended to make the process of setting hooks more convenient and type-safe. Wherever possible, it is recommended that the latter be used, although the former remains available.
+Function call hooks can be set and manipulated in one of two ways. First, Hookshot makes available its raw low-level API, which is just a set of interface methods that can be invoked. Second, Hookshot offers higher-level wrappers around its low-level API, which are intended to make the process of setting hooks more convenient and type-safe. For setting and manipulating hooks, the high-level API is recommended, but some features are only available by using the low-level API directly.
 
 
 ### Low-Level API
 
-All Hookshot API functions are exposed as methods of an interface class. The interface class declaration is shown below and can be accessed by including the `Hookshot.h` header file. All methods are completely concurrency-safe. `EResult` is an enumeration of possible result codes. Refer to `HookshotTypes.h` to see the enumerators and their meanings.
-
+All Hookshot API functions are exposed as methods of a versioned interface class. The interface class declarations are shown below and can be accessed by including the `Hookshot.h` header file. All methods are completely concurrency-safe. `EResult` is an enumeration of possible result codes. Refer to `HookshotTypes.h` to see the enumerators and their meanings.
 
 ```cpp
 namespace Hookshot {
+
+    // Interface version 1
     class IHookshot {
     public:
         virtual EResult CreateHook(void* originalFunc, const void* hookFunc) = 0;
         virtual EResult DisableHookFunction(const void* originalOrHookFunc) = 0;
         virtual const void* GetOriginalFunction(const void* originalOrHookFunc) = 0;
-        virtual EResult ReplaceHookFunction(const void* originalOrHookFunc, const void* newHookFunc) = 0;
+        
+        // The features offered by the methods below are only available by invoking them directly via IHookshot.
+        // They are not available via any of the higher-level wrappers.
+        virtual EResult ReplaceHookFunction(const void* originalOrHookFunc, const void* newHookFunc) = 0;        
     };
+
+    // Interface version 2
+    class IHookshot2 : public IHookshot {
+    public:
+        // The features offered by the methods below are only available by invoking them directly via IHookshot2.
+        // They are not available via any of the higher-level wrappers.
+        virtual EResult NotifyOnLibraryLoad(const wchar_t* libraryPath, std::function<void(IHookshot* hookshot, const wchar_t* modulePath)> handlerFunc) = 0;
+        virtual std::wstring_view InjectNewSuspendedProcess(const PROCESS_INFORMATION& processInfo);
+    };
+
 }
 ```
 
+The Hookshot library initially supplies an application with interface version 1, but the `RequestNewerHookshotInterface` function template can be used to query the loaded Hookshot library for a newer version of the interface, if supported.
+
+#### RequestNewerHookshotInterface
+
+Safely checks if a newer Hookshot interface version is supported by the loaded library and, if so, returns a properly-typed pointer to the new version.
+
+##### Template Parameters
+
+###### `HookshotInterface`
+
+Hookshot interface type. Must be either `IHookshot` or one of the later versions of the interface, otherwise a compilation error will occur.
+
+##### Parameters
+
+###### `hookshot`
+
+Pointer to the version 1 interface originally supplied by the loaded Hookshot library. For hook modules, this is typically obtained as a function parameter to the hook module entry point function.
+
+##### Return Value
+
+Properly-typed pointer to the Hookshot interface of the requested version, if it is supported by the loaded Hookshot library, or `nullptr` otherwise.
+
+##### Notes
+
+This is a free function, not a member of any Hookshot interfaces. It was introduced in the header files for Hookshot interface version 2.
+
+Applications and hook modules should not call this function if they only depend on interface version 1.
+
+The return value should be used to determine if the loaded Hookshot library supports the features upon which the application, or the hook module, depends. Depending on the nature of the application or hook module, this can be used as a guard for enabling or disabling specific features that depend on more recent versions of the Hookshot interface, or if the entire hook module or application requires a newer version, it can be used to terminate the application with an error.
 
 #### CreateHook
 
@@ -54,6 +97,8 @@ Address of the hook function.
 Indicator of the result of the operation. Refer to `HookshotTypes.h` to see possible enumerators and their meanings.
 
 ##### Notes
+
+This method is available starting in Hookshot interface version 1.
 
 If this method succeeds, then 5 bytes are overwritten at the address specified by the `originalFunc` parameter. If this method fails, then the memory at the address specified by `originalFunc` is not modified.
 
@@ -88,6 +133,8 @@ Indicator of the result of the operation. Refer to `HookshotTypes.h` to see poss
 
 ##### Notes
 
+This method is available starting in Hookshot interface version 1.
+
 This method will fail if `originalOrHookFunc` does not correspond to an existing function call hook.
 
 If this method succeeds, then Hookshot no longer associates the hook function with this function call hook. The hook function is free to be used with another function call hook. Additionally, the hook function's address can no longer be used as the value of `originalOrHookFunc` parameters.
@@ -112,6 +159,8 @@ If this method succeeds, the return value is a function pointer that can be call
 If this method fails, the return value is `nullptr`.
 
 ##### Notes
+
+This method is available starting in Hookshot interface version 1.
 
 This method will fail if `originalOrHookFunc` does not correspond to an existing function call hook.
 
@@ -138,11 +187,71 @@ Indicator of the result of the operation. Refer to `HookshotTypes.h` to see poss
 
 ##### Notes
 
+This method is available starting in Hookshot interface version 1.
+
 This method will fail if `originalOrHookFunc` does not correspond to an existing function call hook, if `newHookFunc` is `nullptr`, or if `newHookFunc` is already part of another function call hook.
 
 Hookshot does not ensure that the prototype (return value type, parameter types, calling convention, etc.) at the time of invocation matches that of the new hook function. It is up to the developer to make sure they match exactly. Failure to do so can lead to unpredictable results, including an application crash in some situations.
 
 If this method succeeds, then the old hook function is no longer associated with this function call hook. Future calls to methods with `originalOrHookFunc` parameters will accept either the original function address or the address supplied as `newHookFunc`.
+
+
+#### NotifyOnLibraryLoad
+
+Subscribes the caller to notifications when a specific library is loaded.
+
+If the library is already loaded, the handler function is invoked immediately during the call to this function. Otherwise, the handler might be invoked at some point in the future if the library is loaded via a call to the `LoadLibrary` family of API functions.
+
+##### Parameters
+
+###### `libraryPath`
+
+Case-insensitive library path, which is used to identify the target library by matching against loaded libraries. This will be passed directly to Windows API functions like [`GetModuleHandle`](https://learn.microsoft.com/en-us/windows/win32/api/libloaderapi/nf-libloaderapi-getmodulehandlew) and so the same rules apply to this parameter as apply to parameters to that Windows API function.
+
+It is recommended that the library path be as specific as possible because the first library identified that matches this path is considered the target library.
+
+###### `handlerFunc`
+
+Function object that implements the handler function to be invoked when the library is loaded. It returns nothing and accepts both a Hookshot interface pointer and the absolute path of the library that was ultimately loaded.
+
+##### Return Value
+
+Indicator of the result of the operation. Refer to `HookshotTypes.h` to see possible enumerators and their meanings. This function is generally expected to succeed unless an internal error occurs.
+
+##### Notes
+
+This method is available starting in Hookshot interface version 2.
+
+During the execution of the handler function it is guaranteed to be safe to set hooks in the library to which the notification applies, but it is not guaranteed to be safe to set hooks anywhere else.
+
+If the handler is invoked immediately because the library is already loaded, that means the library was already loaded by the time the hook module's [entry point](#hook-module-interface) was invoked, so the application has not yet started running. Conversely, if the handler is invoked at some point in the future, then the application is already running, but it would not be executing any code in the target library because the call to `LoadLibrary` has not yet returned.
+
+At the time the handler is invoked, the system has already loaded and initialized the target library, and the loader lock has already been released. As a result, there are no constraints on what the handler function itself is allowed to do.
+
+
+#### InjectNewSuspendedProcess
+
+Attempts to inject a process that is newly-created and in suspended state (for example, by calling `CreateProcess` with the `CREATE_SUSPENDED` flag).
+
+##### Parameters
+
+###### `processInfo`
+
+Process information structure that identifies the process to inject. This structure would be supplied by Windows upon return from the [`CreateProcess`](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessw) family of functions.
+
+##### Return Value
+
+An empty string if the operation succeeds, or a human-readable string indicating the error if the operation fails. Internally Hookshot uses a different, and much more detailed, enumeration type to indicate the result of an injection operation. Any error that occurs is likely not something the caller can handle in code, so the error is converted to an error message that can be logged or displayed.
+
+##### Notes
+
+This method is available starting in Hookshot interface version 1.
+
+The caller must have appropriate security permissions on the target process, which it typically will if it is the creator of the target process.
+
+This function spawns a new Hookshot executable process and then requests that the target process be injected using inter-process communication. On return, the process remains suspended and will not run until the caller resumes it. Therefore, this function will fail if the correct Hookshot executable cannot be located in the same directory as the Hookshot library.
+
+Hookshot automatically takes care of architectural differences between the caller and the target process. This means that this function will work if invoked in a 32-bit executable that is attempting to inject a 64-bit executable and vice versa. The only requirement is that both 32-bit and 64-bit binaries be located together in the same directory.
 
 
 ### Higher-Level Wrappers
@@ -357,7 +466,7 @@ All examples are contained within the `Examples\HookModuleExamples.sln` Visual S
 
 ## Loading HookshotDll Without Hook Modules
 
-While creating a hook module is the primary way of accessing the Hookshot API, it is also possible to use Hookshot without creating a hook module. HookshotTest, the Visual C++ project that contains Hookshot's unit tests, is an example of a project that loads HookshotDll by linking with it directly rather than by offering it a hook module to load. Loading HookshotDll as a library is useful when a larger application or library already exists that does not need Hookshot to inject HookshotDll into a new process but rather needs Hookshot for its implementation of function call hooks.
+While creating a hook module is the primary way of accessing the Hookshot API, it is also possible to use Hookshot without creating a hook module. HookshotTest, the Visual C++ project that contains Hookshot's unit tests, is an example of a project that loads HookshotDll by linking with it directly rather than by offering it a hook module to load. Loading HookshotDll as a library is useful when a larger application or library already exists that does not need Hookshot to inject HookshotDll into a new process but rather needs Hookshot for its implementation of function call hooks or other features.
 
 Loading HookshotDll can be done either by linking with the HookshotDll import library or by loading HookshotDll dynamically at run time. In both cases, the initialization function `HookshotLibraryInitialize` must be invoked to initialize HookshotDll and gain access to the Hookshot API. The prototype for `HookshotLibraryInitialize` is available via the `Hookshot.h` header file and is shown below. On success, the return value is the `IHookshot` interface pointer, and on failure, the return value is `nullptr`. Calling this function multiple times will result in `nullptr` for all calls after the first. Once `HookshotLibraryInitialize` completes successfully, the Hookshot API is available to the caller.
 
