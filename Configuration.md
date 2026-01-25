@@ -1,6 +1,6 @@
 HookshotDll can read from an optional configuration file that lists the hook modules and injected DLLs it should load. The configuration file, `Hookshot.ini`, follows standard INI format: name-value pairs scoped into different sections.
 
-If HookshotDll cannot find a configuration file, it applies the following default settings and behaviors.
+HookshotDll first checks for a configuration file located in the same directory as the target application executable. If a configuration file is not found in that location, it then checks for a configuration file located in the same directory as itself. If HookshotDll cannot find a configuration file, it applies the following default settings and behaviors.
 - Logging is disabled.
 - All hook modules located in the same directory of the target application are loaded.
 - No injected DLLs are loaded.
